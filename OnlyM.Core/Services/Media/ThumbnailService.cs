@@ -112,6 +112,39 @@ public sealed class ThumbnailService : IThumbnailService
         return result;
     }
 
+    public byte[]? GetPreview(
+        string originalPath,
+        string ffmpegFolder,
+        MediaClassification mediaClassification,
+        int maxPixelDimension)
+    {
+        switch (mediaClassification)
+        {
+            case MediaClassification.Image:
+                return GraphicsUtils.CreateThumbnailOfImage(originalPath, maxPixelDimension);
+
+            case MediaClassification.Video:
+                return GraphicsUtils.CreatePreviewForVideo(
+                    originalPath,
+                    ffmpegFolder,
+                    GetTempThumbnailFolder(),
+                    _optionsService.EmbeddedThumbnails,
+                    maxPixelDimension);
+
+            case MediaClassification.Slideshow:
+                {
+                    // JPEG: a full-size slide as PNG can run to several MB
+                    var slide = GetFirstSlideImage(originalPath);
+                    return slide == null
+                        ? null
+                        : GraphicsUtils.CreateThumbnailOfImage(slide, maxPixelDimension, new JpegBitmapEncoder { QualityLevel = 90 });
+                }
+
+            default:
+                return null;
+        }
+    }
+
     public void ClearThumbCache()
     {
         _databaseService.ClearThumbCache();
@@ -128,8 +161,7 @@ public sealed class ThumbnailService : IThumbnailService
             Log.Logger.Debug("Generating thumbnail");
         }
 
-        var tempThumbnailFolder = Path.Combine(FileUtils.GetUsersTempFolder(), "OnlyM", "TempThumbs");
-        FileUtils.CreateDirectory(tempThumbnailFolder);
+        var tempThumbnailFolder = GetTempThumbnailFolder();
 
         switch (mediaClassification)
         {
@@ -280,18 +312,25 @@ public sealed class ThumbnailService : IThumbnailService
         return bytes;
     }
 
-    private byte[]? GetSlideshowThumbnail(string originalPath)
+    private static string GetTempThumbnailFolder()
+    {
+        var folder = Path.Combine(FileUtils.GetUsersTempFolder(), "OnlyM", "TempThumbs");
+        FileUtils.CreateDirectory(folder);
+        return folder;
+    }
+
+    private static BitmapImage? GetFirstSlideImage(string originalPath)
     {
         var file = new SlideFile(originalPath);
-        if (file.SlideCount == 0)
-        {
-            return _standardUnknownThumbnail.Value;
-        }
+        return file.SlideCount == 0 ? null : file.GetSlide(0).Image;
+    }
 
-        var slide = file.GetSlide(0);
-        return slide.Image == null
+    private byte[]? GetSlideshowThumbnail(string originalPath)
+    {
+        var image = GetFirstSlideImage(originalPath);
+        return image == null
             ? _standardUnknownThumbnail.Value
-            : GraphicsUtils.CreateThumbnailOfImage(slide.Image, MaxPixelDimension);
+            : GraphicsUtils.CreateThumbnailOfImage(image, MaxPixelDimension);
     }
 
     private void OnThumbnailsPurgedEvent() =>

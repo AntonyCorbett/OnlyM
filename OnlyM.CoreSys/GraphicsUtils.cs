@@ -240,33 +240,29 @@ public static class GraphicsUtils
         return bytes;
     }
 
-    public static byte[] CreateThumbnailOfImage(BitmapImage srcBmp, int maxPixelDimension)
+    /// <summary>
+    /// Scales the image down to fit within <paramref name="maxPixelDimension"/> (never up) and encodes it.
+    /// </summary>
+    /// <param name="srcBmp">The source image.</param>
+    /// <param name="maxPixelDimension">The maximum width or height in pixels.</param>
+    /// <param name="encoder">The encoder to use (a new one per call). PNG if null.</param>
+    /// <returns>The encoded image.</returns>
+    public static byte[] CreateThumbnailOfImage(BitmapImage srcBmp, int maxPixelDimension, BitmapEncoder? encoder = null)
     {
-        var factorWidth = (double)maxPixelDimension / srcBmp.PixelWidth;
-        var factorHeight = (double)maxPixelDimension / srcBmp.PixelHeight;
+        encoder ??= new PngBitmapEncoder();
 
-        if (factorHeight >= 1 && factorWidth >= 1)
-        {
-            using var memoryStream = new MemoryStream();
-            var encoder = new PngBitmapEncoder();
-            encoder.Frames.Add(BitmapFrame.Create(srcBmp));
+        var factor = Math.Min(
+            (double)maxPixelDimension / srcBmp.PixelWidth,
+            (double)maxPixelDimension / srcBmp.PixelHeight);
 
-            encoder.Save(memoryStream);
-            return memoryStream.ToArray();
-        }
+        BitmapSource source = factor >= 1
+            ? srcBmp
+            : new TransformedBitmap(srcBmp, new ScaleTransform(factor, factor));
 
-        var factor = Math.Min(factorWidth, factorHeight);
-
-        var t = new TransformedBitmap(srcBmp, new ScaleTransform(factor, factor));
-
-        using (var memoryStream = new MemoryStream())
-        {
-            var encoder = new PngBitmapEncoder();
-            encoder.Frames.Add(BitmapFrame.Create(t));
-
-            encoder.Save(memoryStream);
-            return memoryStream.ToArray();
-        }
+        using var memoryStream = new MemoryStream();
+        encoder.Frames.Add(BitmapFrame.Create(source));
+        encoder.Save(memoryStream);
+        return memoryStream.ToArray();
     }
 
     public static BitmapImage BitmapToBitmapImage(Bitmap src)
@@ -392,25 +388,96 @@ public static class GraphicsUtils
         return false;
     }
 
+    /// <summary>
+    /// Creates a large version of the video's thumbnail: the same picture (the embedded thumbnail if
+    /// <paramref name="useEmbeddedWhereAvailable"/> and the video has one, else the frame ffmpeg's "thumbnail"
+    /// filter picks), scaled down to fit within <paramref name="maxPixelDimension"/> but never up.
+    /// </summary>
+    /// <param name="originalPath">The original video path.</param>
+    /// <param name="ffmpegFolder">The ffmpeg installation folder.</param>
+    /// <param name="tempFolder">Temp folder for intermediate images.</param>
+    /// <param name="useEmbeddedWhereAvailable">Use an embedded thumbnail if available.</param>
+    /// <param name="maxPixelDimension">The maximum width or height in pixels.</param>
+    /// <returns>The image (JPEG), or null if none could be made.</returns>
+    public static byte[]? CreatePreviewForVideo(
+        string originalPath,
+        string ffmpegFolder,
+        string tempFolder,
+        bool useEmbeddedWhereAvailable,
+        int maxPixelDimension)
+    {
+        // A unique name, so it can't collide with a thumbnail being made for the same video
+        var tempPath = Path.Combine(tempFolder, Guid.NewGuid().ToString("N") + ".jpg");
+
+        try
+        {
+            if (useEmbeddedWhereAvailable)
+            {
+                try
+                {
+                    if (ExecuteFFMpeg(ffmpegFolder, BuildEmbeddedThumbnailArguments(originalPath, tempPath)) &&
+                        System.IO.File.Exists(tempPath))
+                    {
+                        var bytes = CreateThumbnailOfImage(tempPath, maxPixelDimension);
+                        if (bytes is { Length: > 0 })
+                        {
+                            return bytes;
+                        }
+                    }
+
+                    Log.Logger.Debug("Embedded thumbnail unavailable for video preview: {Path}", originalPath);
+                }
+                catch (Exception ex)
+                {
+                    Log.Logger.Error(ex, "Embedded thumbnail unavailable for video preview: {Path}", originalPath);
+                }
+
+                TryDeleteFile(tempPath);
+            }
+
+            // The filter picks the frame before scaling, so this is the same frame as the ordinary thumbnail
+            var max = maxPixelDimension.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var scale = $"scale='min({max},iw)':'min({max},ih)':force_original_aspect_ratio=decrease";
+            ExecuteFFMpeg(ffmpegFolder, BuildFrameThumbnailArguments(originalPath, tempPath, scale, "-q:v 3 "));
+
+            return System.IO.File.Exists(tempPath)
+                ? System.IO.File.ReadAllBytes(tempPath)
+                : null;
+        }
+        catch (Exception ex)
+        {
+            Log.Logger.Error(ex, "Could not create preview for video: {Path}", originalPath);
+            return null;
+        }
+        finally
+        {
+            TryDeleteFile(tempPath);
+        }
+    }
+
+    private static void TryDeleteFile(string path)
+    {
+        try
+        {
+            System.IO.File.Delete(path);
+        }
+        catch (Exception ex)
+        {
+            Log.Logger.Debug(ex, "Could not delete temp file {File}", path);
+        }
+    }
+
     // ReSharper disable once InconsistentNaming
     private static string? CreateFFMpegThumbnailForVideo(
         string originalPath, string ffmpegFolder, string tempFolder)
     {
         var tempThumbnailPath = GetTempVideoThumbnailFileName(originalPath, tempFolder);
+        if (tempThumbnailPath == null)
+        {
+            return null;
+        }
 
-        // use the ffmpeg "thumbnail" argument.
-        var arguments = new StringBuilder();
-
-        arguments.Append("-i ");
-        arguments.Append('\"');
-        arguments.Append(originalPath);
-        arguments.Append("\" ");
-        arguments.Append("-vf \"thumbnail,scale=320:-1\" -y -frames:v 1 ");
-        arguments.Append('\"');
-        arguments.Append(tempThumbnailPath);
-        arguments.Append("\" ");
-
-        ExecuteFFMpeg(ffmpegFolder, arguments.ToString());
+        ExecuteFFMpeg(ffmpegFolder, BuildFrameThumbnailArguments(originalPath, tempThumbnailPath, "scale=320:-1"));
 
         return System.IO.File.Exists(tempThumbnailPath)
             ? tempThumbnailPath
@@ -421,8 +488,40 @@ public static class GraphicsUtils
         string originalPath, string ffmpegFolder, string tempFolder)
     {
         var tempThumbnailPath = GetTempVideoThumbnailFileName(originalPath, tempFolder);
+        if (tempThumbnailPath == null)
+        {
+            return null;
+        }
 
-        // get the internal thumbnail provided in the video itself.
+        return ExecuteFFMpeg(ffmpegFolder, BuildEmbeddedThumbnailArguments(originalPath, tempThumbnailPath))
+            ? tempThumbnailPath
+            : null;
+    }
+
+    // Uses the ffmpeg "thumbnail" filter to pick a representative frame, then scales it.
+    private static string BuildFrameThumbnailArguments(
+        string originalPath, string outputPath, string scaleFilter, string extraOutputOptions = "")
+    {
+        var arguments = new StringBuilder();
+
+        arguments.Append("-i ");
+        arguments.Append('\"');
+        arguments.Append(originalPath);
+        arguments.Append("\" ");
+        arguments.Append("-vf \"thumbnail,");
+        arguments.Append(scaleFilter);
+        arguments.Append("\" -y -frames:v 1 ");
+        arguments.Append(extraOutputOptions);
+        arguments.Append('\"');
+        arguments.Append(outputPath);
+        arguments.Append("\" ");
+
+        return arguments.ToString();
+    }
+
+    // Gets the internal thumbnail provided in the video itself.
+    private static string BuildEmbeddedThumbnailArguments(string originalPath, string outputPath)
+    {
         var arguments = new StringBuilder();
         arguments.Append("-i ");
         arguments.Append('\"');
@@ -430,12 +529,10 @@ public static class GraphicsUtils
         arguments.Append("\" ");
         arguments.Append("-map 0 -map -V -map -d -map -s -map -t -map -a -y ");
         arguments.Append('\"');
-        arguments.Append(tempThumbnailPath);
+        arguments.Append(outputPath);
         arguments.Append("\" ");
 
-        return ExecuteFFMpeg(ffmpegFolder, arguments.ToString())
-            ? tempThumbnailPath
-            : null;
+        return arguments.ToString();
     }
 
     // ReSharper disable once InconsistentNaming

@@ -615,6 +615,16 @@ public sealed class RemoteControlServiceTests
         Assert.Equal(expected, RemoteControlService.GetImageContentType(bytes));
     }
 
+    [Fact]
+    public void GetThumbnailETag_FollowsContent()
+    {
+        var etag = RemoteControlService.GetThumbnailETag([1, 2, 3]);
+
+        Assert.Matches("^\"t-[0-9a-f]{16}\"$", etag); // quoted, and distinct from a preview's timestamp ETag
+        Assert.Equal(etag, RemoteControlService.GetThumbnailETag([1, 2, 3]));
+        Assert.NotEqual(etag, RemoteControlService.GetThumbnailETag([1, 2, 4]));
+    }
+
     [Theory]
     [InlineData(null, false)] // no rule (or unreadable)
     [InlineData(NetworkFirewallInfo.FirewallProfilePrivate, false)]

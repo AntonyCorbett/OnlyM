@@ -13,7 +13,6 @@ using System.Threading.Tasks;
 using OnlyM.Core.Services.Media;
 using OnlyM.Core.Services.Options;
 using OnlyM.Core.Utils;
-using OnlyM.CoreSys;
 using OnlyM.Models;
 using OnlyM.ViewModel;
 using Serilog;
@@ -49,7 +48,7 @@ internal sealed class RemoteControlService : IRemoteControlService, IDisposable
     private readonly IThumbnailService _thumbnailService;
     private readonly IOptionsService _optionsService;
     private readonly SemaphoreSlim _previewGate = new(1, 1);
-    private readonly List<(string Path, long LastChanged, byte[] Bytes)> _previewCache = [];
+    private readonly List<(string Path, string Version, byte[] Bytes)> _previewCache = [];
     private HttpListener? _listener;
     private CancellationTokenSource? _listenCts;
     private volatile bool _running;
@@ -593,6 +592,16 @@ internal sealed class RemoteControlService : IRemoteControlService, IDisposable
     internal static string SerializeJson(object data) => JsonSerializer.Serialize(data, JsonOptions);
 
     /// <summary>
+    /// Gets the ETag for a thumbnail, from its content. Not from the file's timestamp, because a thumbnail can change
+    /// while the file doesn't (the cache cleared, the embedded-thumbnail setting changed, a failed attempt retried).
+    /// Prefixed so it can't match a preview's ETag when a preview falls back to the thumbnail.
+    /// </summary>
+    /// <param name="bytes">The thumbnail image.</param>
+    /// <returns>The quoted ETag.</returns>
+    internal static string GetThumbnailETag(byte[] bytes) =>
+        "\"t-" + Convert.ToHexStringLower(SHA256.HashData(bytes), 0, 8) + "\"";
+
+    /// <summary>
     /// Gets the media type of encoded image bytes from their signature (resizing keeps the source format, e.g. PNG
     /// stays PNG, and WebP is decoded to BMP), defaulting to JPEG.
     /// </summary>
@@ -1096,7 +1105,7 @@ internal sealed class RemoteControlService : IRemoteControlService, IDisposable
                     else if (path.StartsWith("/api/thumbnails/", StringComparison.Ordinal) && req.HttpMethod == "GET")
                     {
                         var idStr = path["/api/thumbnails/".Length..];
-                        await ServeThumbnail(idStr, res);
+                        await ServeThumbnail(idStr, req, res);
                     }
                     else if (path.StartsWith("/api/preview/", StringComparison.Ordinal) && req.HttpMethod == "GET")
                     {
@@ -1419,11 +1428,9 @@ function openPreview(id) {
   img.style.visibility = 'hidden'; // not the previous item's image while this one loads
   img.onload = () => img.style.visibility = 'visible';
   img.src = '/api/thumbnails/' + id; // usually cached, so shows at once (scaled up) until the sharp copy arrives
-  if (m.type === 'Image') {
-    const full = new Image();
-    full.onload = () => { if (previewId === id) { img.src = full.src; } };
-    full.src = '/api/preview/' + id;
-  }
+  const full = new Image();
+  full.onload = () => { if (previewId === id) { img.src = full.src; } };
+  full.src = '/api/preview/' + id;
   $('preview').hidden = false;
   if (!history.state?.preview) {
     history.pushState({ preview: true }, ''); // so the phone's Back button closes the preview
@@ -2025,7 +2032,7 @@ setInterval(refreshAll, 10000);  // media list (rarely changes)
         await Ok(res, new { success = true, positionSeconds });
     }
 
-    private async Task ServeThumbnail(string idStr, HttpListenerResponse res)
+    private async Task ServeThumbnail(string idStr, HttpListenerRequest req, HttpListenerResponse res)
     {
         if (!Guid.TryParse(idStr, out var id))
         {
@@ -2065,7 +2072,17 @@ setInterval(refreshAll, 10000);  // media list (rarely changes)
                 return;
             }
 
-            res.ContentType = "image/jpeg";
+            // Revalidated on each use, which costs a 304 rather than the image
+            var etag = GetThumbnailETag(bytes);
+            res.Headers.Add("Cache-Control", "private, no-cache");
+            res.Headers.Add("ETag", etag);
+            if (req.Headers["If-None-Match"] == etag)
+            {
+                res.StatusCode = 304;
+                return;
+            }
+
+            res.ContentType = GetImageContentType(bytes);
             res.ContentLength64 = bytes.Length;
             await res.OutputStream.WriteAsync(bytes);
         }
@@ -2078,9 +2095,9 @@ setInterval(refreshAll, 10000);  // media list (rarely changes)
     }
 
     /// <summary>
-    /// Serves a phone-screen-sized copy of an image item for the remote's full-screen preview. Other media types
-    /// (and images that can't be resized) get their ordinary thumbnail. Items that can't be previewed
-    /// (see <see cref="CanPreview"/>) get 404.
+    /// Serves a phone-screen-sized copy of an item's thumbnail picture for the remote's full-screen preview: the
+    /// image itself, the video's thumbnail frame, or the slideshow's first slide. If that can't be made, the
+    /// ordinary thumbnail is served instead. Items that can't be previewed (see <see cref="CanPreview"/>) get 404.
     /// </summary>
     private async Task ServePreview(string idStr, HttpListenerRequest req, HttpListenerResponse res)
     {
@@ -2107,16 +2124,21 @@ setInterval(refreshAll, 10000);  // media list (rarely changes)
             return;
         }
 
-        if (filePath == null || classification != Core.Models.MediaClassification.Image || !File.Exists(filePath))
+        if (filePath == null || !File.Exists(filePath))
         {
-            await ServeThumbnail(idStr, res);
+            await ServeThumbnail(idStr, req, res);
             return;
         }
 
-        var lastChanged = File.GetLastWriteTimeUtc(filePath).Ticks;
+        // A video's picture also depends on the embedded-thumbnail setting
+        var version = File.GetLastWriteTimeUtc(filePath).Ticks.ToString("x", CultureInfo.InvariantCulture);
+        if (classification == Core.Models.MediaClassification.Video && _optionsService.EmbeddedThumbnails)
+        {
+            version += "-e";
+        }
 
         // Revalidated on each open (the file may be edited), which costs a 304 rather than the image
-        var etag = "\"" + lastChanged.ToString("x", CultureInfo.InvariantCulture) + "\"";
+        var etag = "\"" + version + "\"";
         if (req.Headers["If-None-Match"] == etag)
         {
             res.Headers.Add("ETag", etag);
@@ -2124,10 +2146,11 @@ setInterval(refreshAll, 10000);  // media list (rarely changes)
             return;
         }
 
-        var bytes = await GetPreviewBytes(filePath, lastChanged);
+        var bytes = await GetPreviewBytes(filePath, classification, version);
         if (bytes == null)
         {
-            await ServeThumbnail(idStr, res); // no ETag, so the next open tries the preview again
+            // The thumbnail's ETag never matches the preview's, so the next open tries the preview again
+            await ServeThumbnail(idStr, req, res);
             return;
         }
 
@@ -2138,14 +2161,15 @@ setInterval(refreshAll, 10000);  // media list (rarely changes)
         await res.OutputStream.WriteAsync(bytes);
     }
 
-    private async Task<byte[]?> GetPreviewBytes(string filePath, long lastChanged)
+    private async Task<byte[]?> GetPreviewBytes(
+        string filePath, Core.Models.MediaClassification classification, string version)
     {
-        // One at a time: decoding large photos is CPU- and memory-hungry in this 32-bit process, and a user flicking
-        // through previews shouldn't queue up parallel decodes. The gate also guards _previewCache.
+        // One at a time: decoding large photos or video frames is CPU- and memory-hungry in this 32-bit process, and
+        // a user flicking through previews shouldn't queue up parallel decodes. The gate also guards _previewCache.
         await _previewGate.WaitAsync();
         try
         {
-            var cached = _previewCache.Find(p => p.Path == filePath && p.LastChanged == lastChanged);
+            var cached = _previewCache.Find(p => p.Path == filePath && p.Version == version);
             if (cached.Bytes != null)
             {
                 return cached.Bytes;
@@ -2154,7 +2178,8 @@ setInterval(refreshAll, 10000);  // media list (rarely changes)
             byte[]? bytes;
             try
             {
-                bytes = GraphicsUtils.CreateThumbnailOfImage(filePath, PreviewMaxPixelDimension);
+                bytes = _thumbnailService.GetPreview(
+                    filePath, App.FMpegFolderName, classification, PreviewMaxPixelDimension);
             }
             catch (Exception ex)
             {
@@ -2168,7 +2193,7 @@ setInterval(refreshAll, 10000);  // media list (rarely changes)
             }
 
             _previewCache.RemoveAll(p => p.Path == filePath);
-            _previewCache.Add((filePath, lastChanged, bytes));
+            _previewCache.Add((filePath, version, bytes));
             if (_previewCache.Count > PreviewCacheSize)
             {
                 _previewCache.RemoveAt(0);
