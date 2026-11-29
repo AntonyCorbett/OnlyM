@@ -292,12 +292,6 @@
 
             <Grid Grid.Row="0">
                 <ContentControl Content="{Binding CurrentPage}" />
-                <TextBlock
-                    Height="20"
-                    Margin="20,20,20,0"
-                    VerticalAlignment="Top"
-                    Text="{x:Static resx:Resources.DROP_HERE}"
-                    Visibility="{Binding Path=ShowDragAndDropHint, Converter={StaticResource BooleanToVisibilityConverter}}" />
 
                 <materialDesign:Snackbar MessageQueue="{Binding TheSnackbarMessageQueue}" />
             </Grid>

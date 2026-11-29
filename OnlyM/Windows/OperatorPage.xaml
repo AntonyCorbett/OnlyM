@@ -934,6 +934,16 @@
                 </Style>
             </ListBox.ItemContainerStyle>
         </ListBox>
+
+        <!--  Drag-and-drop hint: in the list row so it sits below the toolbar row rather than overlapping it. Visibility is owned by MainViewModel (the host window's DataContext)  -->
+        <TextBlock
+            Grid.Row="1"
+            Height="20"
+            Margin="20,20,20,0"
+            VerticalAlignment="Top"
+            IsHitTestVisible="False"
+            Text="{x:Static resx:Resources.DROP_HERE}"
+            Visibility="{Binding DataContext.ShowDragAndDropHint, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BooleanToVisibilityConverter}}" />
     </Grid>
 
 </UserControl>
