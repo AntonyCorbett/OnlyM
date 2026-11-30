@@ -93,6 +93,16 @@ public sealed class RemoteControlServiceTests
         Assert.Equal(JsonValueKind.Null, root.GetProperty("slideCount").ValueKind);
     }
 
+    [Fact]
+    public void BuildStatus_IncludesAppVersion()
+    {
+        using var json = Parse(RemoteControlService.BuildStatus(null, 0, volumeEnabled: true));
+        var version = json.RootElement.GetProperty("version").GetString();
+
+        Assert.Matches(@"^\d+\.\d+\.\d+\.\d+$", version);
+        Assert.Equal(typeof(RemoteControlService).Assembly.GetName().Version!.ToString(), version);
+    }
+
     [Theory]
     [InlineData(32, true)] // ERROR_SHARING_VIOLATION: another process listens on the port
     [InlineData(183, true)] // ERROR_ALREADY_EXISTS: the URL prefix is already registered

@@ -455,6 +455,8 @@ internal sealed class RemoteControlService : IRemoteControlService, IDisposable
     /// audio item playing over a slideshow still reports the slide position. The slide fields are null unless that
     /// item is a slideshow (currentSlideIndex is 0-based). canSeek follows the operator's position slider
     /// (<see cref="MediaItem.IsSliderVisible"/>): audio/video, scrubbing allowed in Settings, and paused.
+    /// version is OnlyM's version (e.g. "2.7.0.14"), so a client can allow for behaviour that differs between
+    /// versions; older versions don't send it.
     /// </summary>
     /// <param name="active">The primary active media item (see <see cref="SelectPrimaryActive"/>), or null if nothing is playing.</param>
     /// <param name="volume">The current volume.</param>
@@ -474,6 +476,7 @@ internal sealed class RemoteControlService : IRemoteControlService, IDisposable
         var slides = screen?.IsSlideshow == true ? screen : null;
         return new
         {
+            version = AppVersion,
             isPlaying = active != null && !active.IsPaused,
             isPaused = active?.IsPaused ?? false,
             currentItemId = active?.Id.ToString(),
@@ -590,6 +593,12 @@ internal sealed class RemoteControlService : IRemoteControlService, IDisposable
     internal static bool IsAddressInUse(int errorCode) => errorCode is ErrorSharingViolation or ErrorAlreadyExists;
 
     internal static string SerializeJson(object data) => JsonSerializer.Serialize(data, JsonOptions);
+
+    /// <summary>
+    /// Gets OnlyM's version as reported in /api/status, e.g. "2.7.0.14".
+    /// </summary>
+    internal static string AppVersion { get; } =
+        AutoUpdates.VersionDetection.GetCurrentVersion()?.ToString() ?? string.Empty;
 
     /// <summary>
     /// Gets the ETag for a thumbnail, from its content. Not from the file's timestamp, because a thumbnail can change
