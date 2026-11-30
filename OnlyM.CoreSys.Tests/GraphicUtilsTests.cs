@@ -340,6 +340,35 @@ public class GraphicsUtilsTests : IDisposable
         Assert.Null(GraphicsUtils.GetRawImageResized([1, 2, 3, 4, 5], 192, 108));
     }
 
+    [Theory]
+    [InlineData("rotated.jpg")]
+    [InlineData("rotated.webp")]
+    public void GetRawImageAutoRotatedAndResized_RotatesTheImageButNotTheFile(string filename)
+    {
+        // Arrange: a landscape image whose EXIF data says to turn it 90 degrees, so it is shown as portrait
+        var imagePath = Path.Combine(_tempFolder, filename);
+        using (var source = new SixLabors.ImageSharp.Image<SixLabors.ImageSharp.PixelFormats.Rgba32>(
+                   200, 100, SixLabors.ImageSharp.Color.White))
+        {
+            source.Metadata.ExifProfile = new SixLabors.ImageSharp.Metadata.Profiles.Exif.ExifProfile();
+            source.Metadata.ExifProfile.SetValue(SixLabors.ImageSharp.Metadata.Profiles.Exif.ExifTag.Orientation, (ushort)6);
+            SixLabors.ImageSharp.ImageExtensions.Save(source, imagePath);
+        }
+
+        var originalBytes = File.ReadAllBytes(imagePath);
+
+        // Act
+        var result = GraphicsUtils.GetRawImageAutoRotatedAndResized(imagePath, 200, 200);
+
+        // Assert: portrait in a square, so the black bars are at the sides, not the top and bottom
+        var image = GraphicsUtils.ByteArrayToImage(result);
+        Assert.NotNull(image);
+        Assert.True(GetBrightness(image, 5, 100) < 50, "expected a black bar at the left");
+        Assert.True(GetBrightness(image, 100, 5) > 200, "expected the image at the top");
+
+        Assert.Equal(originalBytes, File.ReadAllBytes(imagePath));
+    }
+
     [Fact]
     public void GetImageAutoRotatedAndResized_WithValidJpeg_ReturnsImage()
     {
@@ -403,6 +432,14 @@ public class GraphicsUtilsTests : IDisposable
 
         // Assert
         Assert.False(result);
+    }
+
+    private static int GetBrightness(BitmapSource image, int x, int y)
+    {
+        var converted = new FormatConvertedBitmap(image, System.Windows.Media.PixelFormats.Bgra32, null, 0);
+        var pixel = new byte[4];
+        converted.CopyPixels(new System.Windows.Int32Rect(x, y, 1, 1), pixel, 4, 0);
+        return (pixel[0] + pixel[1] + pixel[2]) / 3;
     }
 
     private static byte[] CreateSimpleJpegImage(int width = 100, int height = 100)

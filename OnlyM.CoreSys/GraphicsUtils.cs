@@ -71,10 +71,9 @@ public static class GraphicsUtils
     public static byte[]? GetRawImageAutoRotatedAndResized(
         string itemFilePath, int width, int height)
     {
+        // The image is rotated as it is read, according to its EXIF orientation. The file itself is left alone.
         try
         {
-            AutoRotateIfRequired(itemFilePath);
-
             if (IsSvgFormat(itemFilePath))
             {
                 using var ms = InternalGetSvgImageStream(itemFilePath, width, height);
@@ -85,7 +84,7 @@ public static class GraphicsUtils
             {
                 using var image = Image.Load(itemFilePath);
 
-                image.Mutate(c => c.Resize(new ResizeOptions()
+                image.Mutate(c => c.AutoOrient().Resize(new ResizeOptions()
                 {
                     PadColor = Color.Black,
                     Size = new SixLabors.ImageSharp.Size(width, height),
@@ -104,7 +103,8 @@ public static class GraphicsUtils
                 Width = width,
                 Height = height,
                 ResizeMode = CropScaleMode.Pad,
-                MatteColor = System.Drawing.Color.Black
+                MatteColor = System.Drawing.Color.Black,
+                OrientationMode = OrientationMode.Normalize,
             };
 
             using var outStream = new MemoryStream();

@@ -138,7 +138,7 @@ internal sealed class ImageDisplayManager
 
             InitFromSlideshowFile(mediaItemFilePath);
 
-            DisplaySlide(GetCurrentSlide(), mediaItemId, null, 0, _currentSlideshowImageIndex);
+            DisplaySlide(GetCurrentSlide(), mediaItemId, null, 0, _currentSlideshowImageIndex, SlideDirection.Forward);
 
             ConfigureSlideshowAutoPlayTimer();
         }
@@ -174,6 +174,7 @@ internal sealed class ImageDisplayManager
                     oldSlide,
                     oldIndex,
                     _currentSlideshowImageIndex,
+                    SlideDirection.Reverse,
                     onTransitionFinished: () => _slideshowTransitioning = false);
             }
         }
@@ -211,6 +212,7 @@ internal sealed class ImageDisplayManager
                     oldSlide,
                     oldIndex,
                     _currentSlideshowImageIndex,
+                    SlideDirection.Forward,
                     onTransitionFinished: () =>
                     {
                         _slideshowTransitioning = false;
@@ -525,13 +527,14 @@ internal sealed class ImageDisplayManager
         Slide? previousSlide,
         int oldIndex,
         int newIndex,
+        SlideDirection direction,
         Action? onTransitionFinished = null)
     {
         ArgumentNullException.ThrowIfNull(slide);
         ArgumentNullException.ThrowIfNull(slide.ArchiveEntryName);
 
-        var direction = newIndex >= oldIndex ? SlideDirection.Forward : SlideDirection.Reverse;
-
+        // The direction comes from the button (or auto-play), not from the slide numbers:
+        // looping from the last slide to the first is still moving forward.
         var fadeType = GetSlideFadeType(slide, previousSlide, direction);
 
         var imageFilePath = Path.Combine(GetStagingFolderForSlideshow(), slide.ArchiveEntryName);

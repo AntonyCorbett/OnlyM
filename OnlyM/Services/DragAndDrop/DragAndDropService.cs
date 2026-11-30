@@ -353,7 +353,7 @@ internal sealed class DragAndDropService : IDragAndDropService
         for (var n = 0; n < files.Length; ++n)
         {
             var file = files[n];
-            sfb.AddSlide(file, n == 0, false, n == file.Length - 1, false);
+            sfb.AddSlide(file, n == 0, false, n == files.Length - 1, false);
         }
 
         var destFilename = Path.Combine(mediaFolder, title + SlideFile.FileExtension);
