@@ -10,6 +10,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -514,11 +515,11 @@ public class MainViewModel : ObservableObject
                 var batchCount = batchHelper.GetBatchCount();
                 var batchesComplete = 0;
 
+                var slideIndex = 1;
                 var batch = batchHelper.GetBatch();
                 while (batch != null)
                 {
                     var thumbnails = await GenerateThumbnailsForBatch(batch, thumbnailCache);
-                    var slideIndex = 1;
 
                     foreach (var slide in batch)
                     {
@@ -573,20 +574,37 @@ public class MainViewModel : ObservableObject
         {
             Parallel.ForEach(batch, slide =>
             {
-                if (slide.OriginalFilePath != null)
-                {
-                    if (!thumbnailCache.TryGetValue(slide.OriginalFilePath, out var thumbnailBytes))
-                    {
-                        // Note that we pad the thumbnails (so they are all identical sizes). If we don't,
-                        // a WPF Presentation rendering issue causes an OutOfMemoryException.
-                        thumbnailBytes = GraphicsUtils.GetRawImageAutoRotatedAndResized(
-                            slide.OriginalFilePath, ThumbnailWidth, ThumbnailHeight);
-                    }
+                byte[]? thumbnailBytes = null;
 
-                    if (thumbnailBytes != null)
+                if (slide.OriginalFilePath != null &&
+                    !thumbnailCache.TryGetValue(slide.OriginalFilePath, out thumbnailBytes) &&
+                    File.Exists(slide.OriginalFilePath))
+                {
+                    // Note that we pad the thumbnails (so they are all identical sizes). If we don't,
+                    // a WPF Presentation rendering issue causes an OutOfMemoryException.
+                    thumbnailBytes = GraphicsUtils.GetRawImageAutoRotatedAndResized(
+                        slide.OriginalFilePath, ThumbnailWidth, ThumbnailHeight);
+                }
+
+                // The original image may have been moved or deleted, or the slideshow made on another computer.
+                // The slide's image is stored in the slideshow file, so use that rather than leave the slide out:
+                // a slide missing from the list would also be dropped from the file when the slides are reordered.
+                if (thumbnailBytes == null && slide.Image != null)
+                {
+                    var imageBytes = GraphicsUtils.ImageSourceToBytes(new PngBitmapEncoder(), slide.Image);
+                    if (imageBytes != null)
                     {
-                        result.TryAdd(slide, thumbnailBytes);
+                        thumbnailBytes = GraphicsUtils.GetRawImageResized(imageBytes, ThumbnailWidth, ThumbnailHeight);
                     }
+                }
+
+                if (thumbnailBytes != null)
+                {
+                    result.TryAdd(slide, thumbnailBytes);
+                }
+                else
+                {
+                    Log.Logger.Warning("No thumbnail for slide {Slide}", slide.ArchiveEntryName);
                 }
             });
         });

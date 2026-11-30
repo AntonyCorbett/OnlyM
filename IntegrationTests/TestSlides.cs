@@ -105,5 +105,32 @@ public class TestSlides
         Assert.AreEqual(expected, file.IsAutoClosing);
     }
 
+    [TestMethod]
+    public void TestSlideImagesUsableWithoutTheOriginalFile()
+    {
+        // Slide Manager falls back to the stored image when a slide's original file has gone
+        var originalPath = Path.Combine(Path.GetTempPath(), "OnlyMTestSlideOriginal.jpg");
+        File.Copy(GetAbsolutePath(Path.Combine("TestImages", "001.jpg")), originalPath, true);
+
+        var slideFilePath = "test-missing-original" + SlideFile.FileExtension;
+        var fb = new SlideFileBuilder(1920, 1080);
+        fb.AddSlide(originalPath, false, false, false, false);
+        fb.Build(slideFilePath, true);
+        File.Delete(originalPath);
+
+        var builder = new SlideFileBuilder(1920, 1080);
+        builder.Load(slideFilePath);
+        var slide = Assert.ContainsSingle(builder.GetSlides());
+
+        Assert.IsFalse(File.Exists(slide.OriginalFilePath));
+        Assert.IsNotNull(slide.Image);
+        Assert.IsTrue(slide.Image.IsFrozen); // so thumbnails can be made from it in parallel
+
+        var thumbnail = System.Threading.Tasks.Task.Run(() =>
+            OnlyM.CoreSys.GraphicsUtils.GetRawImageResized(
+                OnlyM.CoreSys.GraphicsUtils.ImageSourceToBytes(new PngBitmapEncoder(), slide.Image)!, 192, 108)).Result;
+        Assert.IsNotNull(thumbnail);
+    }
+
     private static string GetAbsolutePath(string relativePath) => Path.GetFullPath(relativePath);
 }

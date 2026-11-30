@@ -319,6 +319,28 @@ public class GraphicsUtilsTests : IDisposable
     }
 
     [Fact]
+    public void GetRawImageResized_PadsToTheRequestedSize()
+    {
+        // Arrange: 4:3, so it is padded to fit 16:9
+        var imageBytes = CreateSimpleJpegImage(400, 300);
+
+        // Act
+        var result = GraphicsUtils.GetRawImageResized(imageBytes, 192, 108);
+
+        // Assert
+        var image = GraphicsUtils.ByteArrayToImage(result);
+        Assert.NotNull(image);
+        Assert.Equal(192, image.PixelWidth);
+        Assert.Equal(108, image.PixelHeight);
+    }
+
+    [Fact]
+    public void GetRawImageResized_WithInvalidData_ReturnsNull()
+    {
+        Assert.Null(GraphicsUtils.GetRawImageResized([1, 2, 3, 4, 5], 192, 108));
+    }
+
+    [Fact]
     public void GetImageAutoRotatedAndResized_WithValidJpeg_ReturnsImage()
     {
         // Arrange

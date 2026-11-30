@@ -120,6 +120,39 @@ public static class GraphicsUtils
         return null;
     }
 
+    /// <summary>
+    /// Resizes an encoded image to exactly <paramref name="width"/> x <paramref name="height"/>, padding with black
+    /// (as <see cref="GetRawImageAutoRotatedAndResized"/> does for a file).
+    /// </summary>
+    /// <param name="imageData">The encoded image, e.g. PNG or JPEG.</param>
+    /// <param name="width">The width in pixels.</param>
+    /// <param name="height">The height in pixels.</param>
+    /// <returns>The resized image, or null if it couldn't be read.</returns>
+    public static byte[]? GetRawImageResized(byte[] imageData, int width, int height)
+    {
+        try
+        {
+            var settings = new ProcessImageSettings
+            {
+                Width = width,
+                Height = height,
+                ResizeMode = CropScaleMode.Pad,
+                MatteColor = System.Drawing.Color.Black
+            };
+
+            using var inStream = new MemoryStream(imageData);
+            using var outStream = new MemoryStream();
+            MagicImageProcessor.ProcessImage(inStream, outStream, settings);
+            return outStream.ToArray();
+        }
+        catch (Exception ex)
+        {
+            Log.Logger.Error(ex, "Could not resize image");
+        }
+
+        return null;
+    }
+
     public static BitmapSource? Downsize(string imageFilePath, int maxImageWidth, int maxImageHeight, bool ignoreInternalCache)
     {
         // Pass the target width as a decode hint so WIC decodes at display resolution

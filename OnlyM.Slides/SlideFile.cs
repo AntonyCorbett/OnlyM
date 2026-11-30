@@ -182,6 +182,9 @@ public class SlideFile
         bitmap.StreamSource = stream;
         bitmap.EndInit();
 
+        // Readable from any thread, e.g. Slide Manager making thumbnails in parallel
+        bitmap.Freeze();
+
         return bitmap;
     }
 }
