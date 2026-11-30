@@ -25,11 +25,31 @@ public class SlideFile
 
     public bool AutoPlay => _config.AutoPlay;
 
+    /// <summary>
+    /// Gets the stored AutoClose setting. It only applies when <see cref="AutoPlay"/> is set and <see cref="Loop"/>
+    /// isn't (SlideManager disables the option otherwise but keeps the value), so use <see cref="IsAutoClosing"/> to
+    /// decide whether the slideshow closes at the end.
+    /// </summary>
     public bool AutoClose => _config.AutoClose;
+
+    /// <summary>
+    /// Gets a value indicating whether the slideshow closes itself after the last slide: auto-play and AutoClose are
+    /// set and it doesn't loop.
+    /// </summary>
+    public bool IsAutoClosing => _config.AutoPlay && _config.AutoClose && !_config.Loop;
 
     public int DwellTimeMilliseconds => _config.DwellTimeMilliseconds;
 
+    /// <summary>
+    /// Gets the stored Loop setting. It only applies when <see cref="AutoPlay"/> is set (SlideManager disables the
+    /// option otherwise but keeps the value), so use <see cref="IsLooping"/> to decide whether the slideshow loops.
+    /// </summary>
     public bool Loop => _config.Loop;
+
+    /// <summary>
+    /// Gets a value indicating whether the slideshow loops: auto-play and Loop are both set.
+    /// </summary>
+    public bool IsLooping => _config.AutoPlay && _config.Loop;
 
     public int SlideCount => _config.SlideCount;
 

@@ -469,9 +469,9 @@ internal sealed class ImageDisplayManager
         sf.ExtractImages(GetStagingFolderForSlideshow());
 
         _slides = sf.GetSlides(includeBitmapImage: false).ToList();
-        _shouldLoopSlideshow = sf.Loop;
+        _shouldLoopSlideshow = sf.IsLooping;
         _autoPlaySlideshow = sf.AutoPlay;
-        _autoCloseSlideshow = sf.AutoClose;
+        _autoCloseSlideshow = sf.IsAutoClosing;
         _autoPlaySlideshowDwellTime = sf.DwellTimeMilliseconds;
     }
 

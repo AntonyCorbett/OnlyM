@@ -264,7 +264,7 @@ internal sealed class MetaDataQueueConsumer
             await Application.Current.Dispatcher.InvokeAsync(() =>
             {
                 mediaItem.SlideshowCount = sf.SlideCount;
-                mediaItem.SlideshowLoop = sf.Loop;
+                mediaItem.SlideshowLoop = sf.IsLooping;
                 mediaItem.IsRollingSlideshow = sf.AutoPlay;
             });
         }
