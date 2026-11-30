@@ -636,6 +636,7 @@
                                     Grid.Column="3"
                                     Command="{Binding Path=DataContext.MediaControlCommand1, ElementName=OnlyMOperatorPage}"
                                     CommandParameter="{Binding Id}"
+                                    IsEnabled="{Binding IsStopButtonEnabled}"
                                     Style="{StaticResource OnlyMStopButton}"
                                     Visibility="{Binding Path=IsStopButtonVisible, Converter={StaticResource BooleanToVisibilityConverter}}">
                                     <materialDesign:PackIcon

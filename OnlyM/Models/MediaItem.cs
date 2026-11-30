@@ -30,6 +30,7 @@ public class MediaItem : ObservableObject
     private static readonly SolidColorBrush DarkModeGrayBrush = new(Color.FromRgb(0xBD, 0xBD, 0xBD));  // Gray 400
 
     private bool _isMediaChanging;
+    private bool _isStopPending;
     private bool _commandPanelVisible;
     private bool _pauseOnLastFrame;
     private bool _isCommandPanelOpen;
@@ -321,6 +322,26 @@ public class MediaItem : ObservableObject
 
     public bool IsStopButtonVisible => IsMediaActive && !IsPreparingMedia;
 
+    /// <summary>
+    /// Gets or sets a value indicating whether Stop has been clicked but the item hasn't started to stop yet
+    /// (a slideshow finishes its slide transition first).
+    /// </summary>
+    public bool IsStopPending
+    {
+        get => _isStopPending;
+        set
+        {
+            if (SetProperty(ref _isStopPending, value))
+            {
+                OnPropertyChanged(nameof(IsStopButtonEnabled));
+                OnPropertyChanged(nameof(IsPreviousSlideButtonEnabled));
+                OnPropertyChanged(nameof(IsNextSlideButtonEnabled));
+            }
+        }
+    }
+
+    public bool IsStopButtonEnabled => !IsStopPending;
+
     public bool IsMediaActive
     {
         get => _isMediaActive;
@@ -336,6 +357,8 @@ public class MediaItem : ObservableObject
                 OnPropertyChanged(nameof(PlaybackTimeColorBrush));
                 OnPropertyChanged(nameof(DurationColorBrush));
                 OnPropertyChanged(nameof(CommandPanelEnabled));
+                OnPropertyChanged(nameof(CanGoToPreviousSlide));
+                OnPropertyChanged(nameof(CanGoToNextSlide));
                 OnPropertyChanged(nameof(IsPreviousSlideButtonEnabled));
                 OnPropertyChanged(nameof(IsNextSlideButtonEnabled));
                 OnPropertyChanged(nameof(SlideshowProgressString));
@@ -347,7 +370,14 @@ public class MediaItem : ObservableObject
     public bool IsMediaChanging
     {
         get => _isMediaChanging;
-        set => SetProperty(ref _isMediaChanging, value);
+        set
+        {
+            if (SetProperty(ref _isMediaChanging, value))
+            {
+                OnPropertyChanged(nameof(IsPreviousSlideButtonEnabled));
+                OnPropertyChanged(nameof(IsNextSlideButtonEnabled));
+            }
+        }
     }
 
     public bool IsPlayButtonEnabled
@@ -389,6 +419,8 @@ public class MediaItem : ObservableObject
         {
             if (SetProperty(ref _currentSlideshowIndex, value))
             {
+                OnPropertyChanged(nameof(CanGoToPreviousSlide));
+                OnPropertyChanged(nameof(CanGoToNextSlide));
                 OnPropertyChanged(nameof(IsPreviousSlideButtonEnabled));
                 OnPropertyChanged(nameof(IsNextSlideButtonEnabled));
                 OnPropertyChanged(nameof(SlideshowProgressString));
@@ -396,15 +428,28 @@ public class MediaItem : ObservableObject
         }
     }
 
-    public bool IsPreviousSlideButtonEnabled =>
+    /// <summary>
+    /// Gets a value indicating whether this is a showing slideshow with a slide before the current one
+    /// (or that loops). Unlike <see cref="IsPreviousSlideButtonEnabled"/>, this ignores a slide transition in progress.
+    /// </summary>
+    public bool CanGoToPreviousSlide =>
         MediaType?.Classification == MediaClassification.Slideshow &&
         IsMediaActive &&
         (SlideshowLoop || CurrentSlideshowIndex > 0);
 
-    public bool IsNextSlideButtonEnabled =>
+    /// <summary>
+    /// Gets a value indicating whether this is a showing slideshow with a slide after the current one
+    /// (or that loops). Unlike <see cref="IsNextSlideButtonEnabled"/>, this ignores a slide transition in progress.
+    /// </summary>
+    public bool CanGoToNextSlide =>
         MediaType?.Classification == MediaClassification.Slideshow &&
         IsMediaActive &&
         (SlideshowLoop || CurrentSlideshowIndex < SlideshowCount - 1);
+
+    // the slide buttons are disabled while the slide changes, and once Stop has been clicked.
+    public bool IsPreviousSlideButtonEnabled => CanGoToPreviousSlide && !IsMediaChanging && !IsStopPending;
+
+    public bool IsNextSlideButtonEnabled => CanGoToNextSlide && !IsMediaChanging && !IsStopPending;
 
     public bool HasDuration =>
         MediaType?.Classification == MediaClassification.Audio ||

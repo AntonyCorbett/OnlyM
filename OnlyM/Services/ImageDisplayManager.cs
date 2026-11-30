@@ -25,6 +25,9 @@ namespace OnlyM.Services;
 
 internal sealed class ImageDisplayManager
 {
+    // how soon auto-play tries again when the dwell time ends before the previous transition has finished
+    private const int BusyRetryMilliseconds = 250;
+
     private static readonly ImageCache ImageCache = new();
     private readonly IOptionsService _optionsService;
 
@@ -49,6 +52,7 @@ internal sealed class ImageDisplayManager
     private bool _autoCloseSlideshow;
     private int _autoPlaySlideshowDwellTime;
     private bool _slideshowTransitioning;
+    private Guid? _pendingStopSlideshowId;
 
     public ImageDisplayManager(Image image1, Image image2, IOptionsService optionsService)
     {
@@ -131,115 +135,42 @@ internal sealed class ImageDisplayManager
     {
         lock (_slideshowLock)
         {
-            _slideshowTransitioning = false;
+            _slideshowTimer.Stop();
+            _pendingStopSlideshowId = null;
             _currentSlideshowImageIndex = 0;
 
             _slideshowGuid = mediaItemId;
 
             InitFromSlideshowFile(mediaItemFilePath);
 
-            DisplaySlide(GetCurrentSlide(), mediaItemId, null, 0, _currentSlideshowImageIndex, SlideDirection.Forward);
+            // showing the first slide is a transition too: the slideshow can't move on or be stopped until it's in place.
+            _slideshowTransitioning = true;
+            if (!DisplaySlide(GetCurrentSlide(), mediaItemId, null, 0, _currentSlideshowImageIndex, SlideDirection.Forward, EndSlideTransition))
+            {
+                _slideshowTransitioning = false;
+                return;
+            }
 
             ConfigureSlideshowAutoPlayTimer();
         }
     }
 
-    public int GotoPreviousSlide()
-    {
-        var oldSlide = GetCurrentSlide();
-#pragma warning disable U2U1017
-        var oldIndex = _currentSlideshowImageIndex;
-#pragma warning restore U2U1017
+    public int GotoPreviousSlide() => MoveSlide(SlideDirection.Reverse);
 
-        --_currentSlideshowImageIndex;
-
-        if (_currentSlideshowImageIndex < 0)
-        {
-            CheckSlides();
-            _currentSlideshowImageIndex = _shouldLoopSlideshow ? _slides!.Count - 1 : 0;
-        }
-
-        var newSlide = GetCurrentSlide();
-
-        if (oldSlide != newSlide)
-        {
-            var mediaId = GetSlideshowMediaId();
-
-            if (mediaId != Guid.Empty)
-            {
-                _slideshowTransitioning = true;
-                DisplaySlide(
-                    newSlide,
-                    mediaId,
-                    oldSlide,
-                    oldIndex,
-                    _currentSlideshowImageIndex,
-                    SlideDirection.Reverse,
-                    onTransitionFinished: () => _slideshowTransitioning = false);
-            }
-        }
-
-        return _currentSlideshowImageIndex;
-    }
-
-    public int GotoNextSlide(Action? onTransitionFinished = null)
-    {
-        var oldSlide = GetCurrentSlide();
-#pragma warning disable U2U1017
-        var oldIndex = _currentSlideshowImageIndex;
-#pragma warning restore U2U1017
-
-        ++_currentSlideshowImageIndex;
-
-        CheckSlides();
-        if (_currentSlideshowImageIndex > _slides!.Count - 1)
-        {
-            _currentSlideshowImageIndex = _shouldLoopSlideshow ? 0 : _slides.Count - 1;
-        }
-
-        var newSlide = GetCurrentSlide();
-
-        if (oldSlide != newSlide)
-        {
-            var mediaId = GetSlideshowMediaId();
-
-            if (mediaId != Guid.Empty)
-            {
-                _slideshowTransitioning = true;
-                DisplaySlide(
-                    newSlide,
-                    mediaId,
-                    oldSlide,
-                    oldIndex,
-                    _currentSlideshowImageIndex,
-                    SlideDirection.Forward,
-                    onTransitionFinished: () =>
-                    {
-                        _slideshowTransitioning = false;
-                        onTransitionFinished?.Invoke();
-                    });
-            }
-            else
-            {
-                onTransitionFinished?.Invoke();
-            }
-        }
-        else
-        {
-            onTransitionFinished?.Invoke();
-        }
-
-        return _currentSlideshowImageIndex;
-    }
+    public int GotoNextSlide() => MoveSlide(SlideDirection.Forward);
 
     public void StopSlideshow(Guid mediaItemId)
     {
+        _slideshowTimer.Stop();
+
         if (_slideshowTransitioning)
         {
+            // the incoming slide isn't in place yet, so there's nothing we can hide. Stop when it is.
+            _pendingStopSlideshowId = mediaItemId;
             return;
         }
 
-        _slideshowTimer.Stop();
+        _pendingStopSlideshowId = null;
 
         UnplaceImage(
             mediaItemId,
@@ -494,6 +425,8 @@ internal sealed class ImageDisplayManager
                 ? _autoPlaySlideshowDwellTime
                 : slide.DwellTimeMilliseconds;
 
+            // restart the timer, so the dwell time is counted from now
+            _slideshowTimer.Stop();
             _slideshowTimer.Interval = TimeSpan.FromMilliseconds(dwellTimeMillisecs);
             _slideshowTimer.Start();
         }
@@ -501,27 +434,92 @@ internal sealed class ImageDisplayManager
 
     private void HandleSlideshowTimerTick(object? sender, EventArgs e)
     {
-        _slideshowTransitioning = true;
         _slideshowTimer.Stop();
 
-        var currentSlideIndex = _currentSlideshowImageIndex;
-        var newSlideIndex = GotoNextSlide(() => _slideshowTransitioning = false);
+        if (_slideshowTransitioning || GetSlideshowMediaId() == Guid.Empty)
+        {
+            // a slow fade can outlast a short dwell time. Try again shortly.
+            _slideshowTimer.Interval = TimeSpan.FromMilliseconds(BusyRetryMilliseconds);
+            _slideshowTimer.Start();
+            return;
+        }
 
-        if (currentSlideIndex == newSlideIndex)
+        var currentSlideIndex = _currentSlideshowImageIndex;
+        var newSlideIndex = MoveSlide(SlideDirection.Forward);
+
+        if (currentSlideIndex == newSlideIndex && _autoCloseSlideshow)
         {
             // reached the end and no looping...
-            if (_autoCloseSlideshow)
-            {
-                StopSlideshow(_slideshowGuid);
-            }
-        }
-        else
-        {
-            ConfigureSlideshowAutoPlayTimer();
+            StopSlideshow(_slideshowGuid);
         }
     }
 
-    private void DisplaySlide(
+    /// <summary>
+    /// Moves to the next or previous slide. A move is ignored while the previous one is still in progress:
+    /// otherwise the two transitions compete for the image controls and the second one is lost, leaving
+    /// the slideshow stuck in mid-transition. When the slideshow plays itself, the new slide gets its full dwell time.
+    /// </summary>
+    /// <param name="direction">The direction to move.</param>
+    /// <returns>The index of the current slide.</returns>
+    private int MoveSlide(SlideDirection direction)
+    {
+        lock (_slideshowLock)
+        {
+            if (_slideshowTransitioning || _slides == null || _slides.Count == 0)
+            {
+                return _currentSlideshowImageIndex;
+            }
+
+            var mediaId = GetSlideshowMediaId();
+            if (mediaId == Guid.Empty)
+            {
+                return _currentSlideshowImageIndex;
+            }
+
+            var oldIndex = _currentSlideshowImageIndex;
+            var newIndex = direction == SlideDirection.Forward ? oldIndex + 1 : oldIndex - 1;
+
+            if (newIndex < 0)
+            {
+                newIndex = _shouldLoopSlideshow ? _slides.Count - 1 : 0;
+            }
+            else if (newIndex > _slides.Count - 1)
+            {
+                newIndex = _shouldLoopSlideshow ? 0 : _slides.Count - 1;
+            }
+
+            if (newIndex == oldIndex)
+            {
+                return oldIndex;
+            }
+
+            _currentSlideshowImageIndex = newIndex;
+            _slideshowTransitioning = true;
+
+            if (!DisplaySlide(_slides[newIndex], mediaId, _slides[oldIndex], oldIndex, newIndex, direction, EndSlideTransition))
+            {
+                _currentSlideshowImageIndex = oldIndex;
+                _slideshowTransitioning = false;
+                return oldIndex;
+            }
+
+            ConfigureSlideshowAutoPlayTimer();
+            return newIndex;
+        }
+    }
+
+    private void EndSlideTransition()
+    {
+        _slideshowTransitioning = false;
+
+        if (_pendingStopSlideshowId is { } id)
+        {
+            _pendingStopSlideshowId = null;
+            StopSlideshow(id);
+        }
+    }
+
+    private bool DisplaySlide(
         Slide slide,
         Guid mediaItemId,
         Slide? previousSlide,
@@ -539,7 +537,7 @@ internal sealed class ImageDisplayManager
 
         var imageFilePath = Path.Combine(GetStagingFolderForSlideshow(), slide.ArchiveEntryName);
 
-        PlaceImage(
+        return PlaceImage(
             mediaItemId,
             MediaClassification.Slideshow,
             imageFilePath,
@@ -583,8 +581,9 @@ internal sealed class ImageDisplayManager
                 else
                 {
                     OnSlideTransitionEvent(CreateSlideTransitionEventArgs(mediaItemId, SlideTransition.Finished, oldIndex, newIndex));
-                    onTransitionFinished?.Invoke();
                 }
+
+                onTransitionFinished?.Invoke();
             });
     }
 
@@ -638,7 +637,8 @@ internal sealed class ImageDisplayManager
         return _slides![_currentSlideshowImageIndex];
     }
 
-    private void PlaceImage(
+    /// <returns>False if the image can't be shown because both image controls are in use (mid-transition).</returns>
+    private bool PlaceImage(
         Guid mediaItemId,
         MediaClassification mediaClassification,
         string imageFilePath,
@@ -650,6 +650,12 @@ internal sealed class ImageDisplayManager
         Action<Guid, MediaClassification> onStarted)
     {
         var fadeTime = _optionsService.ImageFadeSpeed.GetFadeSpeedSeconds();
+
+        if (Image1Populated && Image2Populated)
+        {
+            Log.Logger.Warning("Could not show image {Path}: both image controls are in use", imageFilePath);
+            return false;
+        }
 
         onStarting.Invoke(mediaItemId, mediaClassification);
 
@@ -703,6 +709,8 @@ internal sealed class ImageDisplayManager
                     onStarted.Invoke(_image2MediaItemId, _mediaClassification2);
                 });
         }
+
+        return true;
     }
 
     private void UnplaceImage(

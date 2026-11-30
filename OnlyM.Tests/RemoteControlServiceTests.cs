@@ -22,11 +22,55 @@ public sealed class RemoteControlServiceTests
     [InlineData(4, 5, false, 1, false)] // last slide: Next goes to the next media item
     [InlineData(4, 5, true, 1, true)] // looping slideshow wraps around
     [InlineData(0, 5, true, -1, true)]
-    public void ShouldChangeSlide_FollowsSlideButtons(int index, int count, bool loop, int step, bool expected)
+    public void ShouldChangeSlide_FollowsSlidePosition(int index, int count, bool loop, int step, bool expected)
     {
         var item = CreateSlideshow(index, count, loop);
 
         Assert.Equal(expected, RemoteControlService.ShouldChangeSlide(item, step));
+    }
+
+    [Fact]
+    public void ShouldChangeSlide_WhileSlideIsChanging_StillChangesSlide()
+    {
+        // the slide buttons are disabled mid-transition, but the remote's Next mustn't skip to the next media item
+        var item = CreateSlideshow(2, 5, loop: false);
+        item.IsMediaChanging = true;
+
+        Assert.False(item.IsNextSlideButtonEnabled);
+        Assert.True(RemoteControlService.ShouldChangeSlide(item, 1));
+        Assert.True(RemoteControlService.ShouldChangeSlide(item, -1));
+    }
+
+    [Fact]
+    public void SlideButtons_DisabledWhileChangingOrStopping()
+    {
+        var item = CreateSlideshow(2, 5, loop: false);
+        Assert.True(item.IsNextSlideButtonEnabled);
+        Assert.True(item.IsPreviousSlideButtonEnabled);
+        Assert.True(item.IsStopButtonEnabled);
+
+        item.IsMediaChanging = true;
+        Assert.False(item.IsNextSlideButtonEnabled);
+        Assert.False(item.IsPreviousSlideButtonEnabled);
+
+        item.IsMediaChanging = false;
+        item.IsStopPending = true;
+        Assert.False(item.IsNextSlideButtonEnabled);
+        Assert.False(item.IsPreviousSlideButtonEnabled);
+        Assert.False(item.IsStopButtonEnabled);
+    }
+
+    [Fact]
+    public void SlideButtons_RaisePropertyChangedWhenChangingStarts()
+    {
+        var item = CreateSlideshow(2, 5, loop: false);
+        var changed = new List<string?>();
+        item.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+
+        item.IsMediaChanging = true;
+
+        Assert.Contains(nameof(MediaItem.IsNextSlideButtonEnabled), changed);
+        Assert.Contains(nameof(MediaItem.IsPreviousSlideButtonEnabled), changed);
     }
 
     [Fact]

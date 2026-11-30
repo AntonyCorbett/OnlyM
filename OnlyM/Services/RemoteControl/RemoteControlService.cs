@@ -497,7 +497,7 @@ internal sealed class RemoteControlService : IRemoteControlService, IDisposable
 
     /// <summary>
     /// Gets a value indicating whether Next/Previous should change slide rather than media item: the active item
-    /// is a slideshow that can still move in that direction (the same rule as the operator's slide buttons).
+    /// is a slideshow that can still move in that direction.
     /// </summary>
     /// <param name="active">The active media item, or null if nothing is playing.</param>
     /// <param name="step">Positive for Next, negative for Previous.</param>
@@ -509,7 +509,8 @@ internal sealed class RemoteControlService : IRemoteControlService, IDisposable
             return false;
         }
 
-        return step > 0 ? active.IsNextSlideButtonEnabled : active.IsPreviousSlideButtonEnabled;
+        // not the button state: while a slide is changing, Next should fail (and can be retried), not move to the next item
+        return step > 0 ? active.CanGoToNextSlide : active.CanGoToPreviousSlide;
     }
 
     /// <summary>

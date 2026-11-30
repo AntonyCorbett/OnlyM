@@ -916,6 +916,7 @@ internal sealed class OperatorViewModel : ObservableObject, IDisposable
         switch (e.Change)
         {
             case MediaChange.Starting:
+                mediaItem.IsStopPending = false;
                 mediaItem.IsMediaActive = true;
                 mediaItem.IsMediaChanging = true;
                 _mediaStatusChangingService.AddChangingItem(mediaItem.Id);
@@ -937,6 +938,7 @@ internal sealed class OperatorViewModel : ObservableObject, IDisposable
                 break;
 
             case MediaChange.Stopped:
+                mediaItem.IsStopPending = false;
                 mediaItem.IsMediaActive = false;
                 mediaItem.IsMediaChanging = false;
                 mediaItem.PlaybackPositionDeciseconds = 0;
@@ -1563,6 +1565,11 @@ internal sealed class OperatorViewModel : ObservableObject, IDisposable
 
     private async Task MediaControl1Internal(Guid mediaItemId)
     {
+        if (await TryQueueSlideshowStopAsync(mediaItemId))
+        {
+            return;
+        }
+
         // only allow start/stop media when nothing is changing.
         if (!_mediaStatusChangingService.IsMediaStatusChanging())
         {
@@ -1590,6 +1597,32 @@ internal sealed class OperatorViewModel : ObservableObject, IDisposable
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// Stops a slideshow even while it is changing slide, rather than ignoring the click. The media window
+    /// lets the slide transition finish, then fades the slideshow out. The Stop button is disabled meanwhile,
+    /// so the operator can see that the click has been accepted.
+    /// </summary>
+    /// <param name="mediaItemId">The item whose Stop button was clicked.</param>
+    /// <returns>True if this was a slideshow and the stop has been dealt with.</returns>
+    private async Task<bool> TryQueueSlideshowStopAsync(Guid mediaItemId)
+    {
+        var mediaItem = GetMediaItem(mediaItemId);
+        if (mediaItem is not { IsSlideshow: true, IsMediaActive: true } || !mediaItem.IsMediaChanging)
+        {
+            // not a changing slideshow: the usual rules apply
+            return false;
+        }
+
+        if (!mediaItem.IsStopPending)
+        {
+            Log.Debug("Stopping slideshow when its slide transition finishes (id = {MediaItemId})", mediaItemId);
+            mediaItem.IsStopPending = true;
+            await _pageService.StopMediaAsync(mediaItem);
+        }
+
+        return true;
     }
 
     private void CacheNextImageItem(MediaItem current)
