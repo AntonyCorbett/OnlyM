@@ -4,6 +4,7 @@ using System.Net.Http;
 using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
+using OnlyM.Core.Utils;
 using Serilog;
 
 namespace OnlyM.Services.RemoteControl;
@@ -27,7 +28,8 @@ internal static class CloudflaredInstaller
 
     private const string DownloadBaseUrl = "https://github.com/cloudflare/cloudflared/releases/download/";
 
-    private static readonly HttpClient Client = new() { Timeout = TimeSpan.FromMinutes(5) };
+    // Limits the wait for the response headers (as HttpClient.Timeout did); the body copy is not limited.
+    private static readonly TimeSpan ResponseTimeout = TimeSpan.FromMinutes(5);
 
     public static string InstallPath => Path.Combine(CloudflareTunnel.UserInstallDir, "cloudflared.exe");
 
@@ -59,7 +61,10 @@ internal static class CloudflaredInstaller
         try
         {
             Log.Logger.Information("Downloading cloudflared {Version} from {Url}", Version, url);
-            using (var response = await Client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken))
+            using var responseCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            responseCts.CancelAfter(ResponseTimeout);
+
+            using (var response = await WebUtils.SharedClient.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, responseCts.Token))
             {
                 response.EnsureSuccessStatusCode();
                 await using var source = await response.Content.ReadAsStreamAsync(cancellationToken);

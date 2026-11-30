@@ -1,6 +1,8 @@
 ﻿using System;
 using System.Net.Http;
 using System.Reflection;
+using System.Threading;
+using OnlyM.Core.Utils;
 using Serilog;
 
 namespace OnlyM.AutoUpdates;
@@ -11,6 +13,8 @@ namespace OnlyM.AutoUpdates;
 /// </summary>
 internal static class VersionDetection
 {
+    private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(30);
+
     public static string LatestReleaseUrl => "https://github.com/AntonyCorbett/OnlyM/releases/latest";
 
     public static Version? GetLatestReleaseVersion()
@@ -48,12 +52,12 @@ internal static class VersionDetection
 
         try
         {
-#pragma warning disable U2U1025
-            // ReSharper disable once ShortLivedHttpClient
-            using var client = new HttpClient();
-#pragma warning restore U2U1025
+            using var cts = new CancellationTokenSource(RequestTimeout);
+            using var request = new HttpRequestMessage(HttpMethod.Get, LatestReleaseUrl);
 
-            var response = client.GetAsync(LatestReleaseUrl).Result;
+            // GitHub redirects ".../releases/latest" to ".../releases/tag/<version>";
+            // only the final URL is needed, so stop once the headers arrive.
+            using var response = WebUtils.SharedClient.Send(request, HttpCompletionOption.ResponseHeadersRead, cts.Token);
             if (response.IsSuccessStatusCode)
             {
                 var latestVersionUri = response.RequestMessage?.RequestUri;

@@ -1,6 +1,5 @@
 ﻿using System;
 using System.Linq;
-using System.Net;
 using HtmlAgilityPack;
 using OnlyM.Core.Extensions;
 using Serilog;
@@ -22,7 +21,6 @@ internal static class FaviconHelper
 
         try
         {
-            using var wc = WebUtils.CreateWebClient();
             var uri = new Uri(iconUrl, UriKind.RelativeOrAbsolute);
             if (!uri.IsAbsoluteUri)
             {
@@ -35,7 +33,7 @@ internal static class FaviconHelper
                 iconUrl = uri.ToAbsolute(rootUrl);
             }
 
-            return iconUrl == null ? null : wc.DownloadData(iconUrl);
+            return iconUrl == null ? null : WebUtils.DownloadData(new Uri(iconUrl));
         }
         catch (Exception ex)
         {
@@ -71,7 +69,7 @@ internal static class FaviconHelper
         if (uri.HostNameType == UriHostNameType.Dns)
         {
             var icon = $"{(uri.Scheme == "https" ? "https" : "http")}://{uri.Host}/favicon.ico";
-            if (UrlExists(icon))
+            if (WebUtils.UrlExists(new Uri(icon)))
             {
                 return icon;
             }
@@ -87,8 +85,7 @@ internal static class FaviconHelper
             return null;
         }
 
-        using var wc = WebUtils.CreateWebClient();
-        var pageHtml = wc.DownloadString(websiteUrl);
+        var pageHtml = WebUtils.DownloadString(new Uri(websiteUrl));
         var htmlDocument = new HtmlDocument();
         htmlDocument.LoadHtml(pageHtml);
 
@@ -115,23 +112,5 @@ internal static class FaviconHelper
         }
 
         return null;
-    }
-
-    private static bool UrlExists(string url)
-    {
-        try
-        {
-            // todo: update to HttpClient, ensuring we use sync rather than async to avoid multiple code changes
-#pragma warning disable SYSLIB0014 // Type or member is obsolete
-            var webRequest = WebRequest.Create(url);
-#pragma warning restore SYSLIB0014 // Type or member is obsolete
-            webRequest.Method = "HEAD";
-            var webResponse = (HttpWebResponse)webRequest.GetResponse();
-            return webResponse.StatusCode == HttpStatusCode.OK;
-        }
-        catch (Exception)
-        {
-            return false;
-        }
     }
 }
