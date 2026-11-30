@@ -146,6 +146,9 @@ public class MainViewModel : ObservableObject
                 {
                     _currentSlideFileBuilder.AutoClose = value.Value;
                 }
+
+                OnPropertyChanged(nameof(CanLoop));
+                OnPropertyChanged(nameof(CanAutoClose));
             }
         }
     }
@@ -162,6 +165,7 @@ public class MainViewModel : ObservableObject
                     _currentSlideFileBuilder.Loop = value.Value;
                 }
 
+                OnPropertyChanged(nameof(CanLoop));
                 OnPropertyChanged(nameof(CanAutoClose));
             }
         }
@@ -199,9 +203,11 @@ public class MainViewModel : ObservableObject
 
     public IEnumerable<LanguageItem> Languages => _languages;
 
-    public bool CanLoop => AutoPlay == true;
+    // Loop and Auto-close need auto-play and exclude each other: a slideshow that loops never reaches the end to close.
+    // A box that is already ticked stays enabled, so a file saved with both ticked can still be corrected.
+    public bool CanLoop => AutoPlay == true && (AutoClose == false || Loop == true);
 
-    public bool CanAutoClose => AutoPlay == true && Loop == false;
+    public bool CanAutoClose => AutoPlay == true && (Loop == false || AutoClose == true);
 
     public string? LanguageId
     {
