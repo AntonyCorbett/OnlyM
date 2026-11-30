@@ -61,6 +61,15 @@ public sealed class RemoteControlServiceTests
         Assert.Equal(2, root.GetProperty("currentSlideIndex").GetInt32());
         Assert.Equal(8, root.GetProperty("slideCount").GetInt32());
         Assert.True(root.GetProperty("isRolling").GetBoolean());
+        Assert.False(root.GetProperty("isLooping").GetBoolean());
+    }
+
+    [Fact]
+    public void BuildStatus_LoopingSlideshow_IsLooping()
+    {
+        using var json = Parse(RemoteControlService.BuildStatus(CreateSlideshow(7, 8, loop: true), 100, volumeEnabled: false));
+
+        Assert.True(json.RootElement.GetProperty("isLooping").GetBoolean());
     }
 
     [Fact]
@@ -79,6 +88,7 @@ public sealed class RemoteControlServiceTests
         Assert.Equal(JsonValueKind.Null, root.GetProperty("currentSlideIndex").ValueKind);
         Assert.Equal(JsonValueKind.Null, root.GetProperty("slideCount").ValueKind);
         Assert.Equal(JsonValueKind.Null, root.GetProperty("isRolling").ValueKind);
+        Assert.Equal(JsonValueKind.Null, root.GetProperty("isLooping").ValueKind);
     }
 
     [Fact]
@@ -278,6 +288,15 @@ public sealed class RemoteControlServiceTests
         Assert.Equal("Announcements", json.RootElement.GetProperty("name").GetString());
         Assert.Equal("Slideshow", json.RootElement.GetProperty("type").GetString());
         Assert.Equal(OnlyM.Properties.Resources.CONTAINS_1_SLIDE, singleJson.RootElement.GetProperty("subtitle").GetString());
+        Assert.False(json.RootElement.GetProperty("isLooping").GetBoolean());
+    }
+
+    [Fact]
+    public void BuildMediaEntry_LoopingSlideshow_IsLooping()
+    {
+        using var json = Parse(RemoteControlService.BuildMediaEntry(CreateSlideshow(0, 4, loop: true)));
+
+        Assert.True(json.RootElement.GetProperty("isLooping").GetBoolean());
     }
 
     [Theory]
@@ -337,6 +356,8 @@ public sealed class RemoteControlServiceTests
         Assert.Equal(60, json.RootElement.GetProperty("durationSeconds").GetDouble());
         Assert.Equal(0, uncountedJson.RootElement.GetProperty("slideCount").GetInt32());
         Assert.Equal(JsonValueKind.Null, uncountedJson.RootElement.GetProperty("subtitle").ValueKind);
+        Assert.Equal(JsonValueKind.Null, json.RootElement.GetProperty("isLooping").ValueKind);
+        Assert.Equal(JsonValueKind.Null, uncountedJson.RootElement.GetProperty("isLooping").ValueKind);
     }
 
     private static MediaItem CreateMedia(MediaClassification classification, bool active, bool paused) => new()

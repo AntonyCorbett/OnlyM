@@ -453,7 +453,8 @@ internal sealed class RemoteControlService : IRemoteControlService, IDisposable
     /// Builds the /api/status reply. The playback fields (paused, position, duration, canSeek) describe
     /// <paramref name="active"/>; screenItemId and the slide fields describe the item on the media window, so an
     /// audio item playing over a slideshow still reports the slide position. The slide fields are null unless that
-    /// item is a slideshow (currentSlideIndex is 0-based). canSeek follows the operator's position slider
+    /// item is a slideshow (currentSlideIndex is 0-based; isLooping true if the slideshow is rolling and loops,
+    /// so Next on the last slide goes back to the first). canSeek follows the operator's position slider
     /// (<see cref="MediaItem.IsSliderVisible"/>): audio/video, scrubbing allowed in Settings, and paused.
     /// version is OnlyM's version (e.g. "2.7.0.14"), so a client can allow for behaviour that differs between
     /// versions; older versions don't send it.
@@ -490,6 +491,7 @@ internal sealed class RemoteControlService : IRemoteControlService, IDisposable
             currentSlideIndex = slides?.CurrentSlideshowIndex,
             slideCount = slides?.SlideshowCount,
             isRolling = slides?.IsRollingSlideshow,
+            isLooping = slides?.SlideshowLoop,
         };
     }
 
@@ -523,8 +525,9 @@ internal sealed class RemoteControlService : IRemoteControlService, IDisposable
             or Core.Models.MediaClassification.Slideshow);
 
     /// <summary>
-    /// Builds one /api/media entry. Slideshows also get slideCount and the operator card's localised
-    /// "(contains n slides)" text as subtitle (both null for other media, and subtitle null until the slides are counted).
+    /// Builds one /api/media entry. Slideshows also get slideCount, the operator card's localised
+    /// "(contains n slides)" text as subtitle, and isLooping (all null for other media, and subtitle and isLooping null
+    /// until the slides are counted, since looping is read from the file with the count).
     /// </summary>
     /// <param name="m">The media item.</param>
     /// <returns>The entry object, serialised as JSON.</returns>
@@ -543,6 +546,7 @@ internal sealed class RemoteControlService : IRemoteControlService, IDisposable
             canPreview = CanPreview(m),
             slideCount,
             subtitle = slideCount > 0 ? MediaItem.GetSlideCountText(slideCount.Value, m.IsRollingSlideshow) : null,
+            isLooping = slideCount > 0 ? m.SlideshowLoop : (bool?)null,
         };
     }
 
