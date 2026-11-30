@@ -36,6 +36,9 @@ internal sealed class RemoteControlService : IRemoteControlService, IDisposable
     private const int PreviewMaxPixelDimension = 1600;
     private const int PreviewCacheSize = 4;
 
+    // How long a start/stop waits for media that is changing (e.g. a web page loading and fading in) to settle
+    private static readonly TimeSpan SettleTimeout = TimeSpan.FromSeconds(10);
+
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
     private readonly CloudflareTunnel _tunnel = new();
@@ -1840,10 +1843,11 @@ setInterval(refreshAll, 10000);  // media list (rarely changes)
             return;
         }
 
-        await OnUiAsync(() => _operatorViewModel.MediaControlCommand1.ExecuteAsync(id));
-        var started = await WaitUntil(
-            () => _operatorViewModel.MediaItems.Any(m => m.Id == id && m.IsMediaActive),
-            TimeSpan.FromSeconds(3));
+        var started =
+            await RunMediaCommandWhenSettled(id, start: true) &&
+            await WaitUntil(
+                () => _operatorViewModel.MediaItems.Any(m => m.Id == id && m.IsMediaActive),
+                TimeSpan.FromSeconds(3));
         if (!started)
         {
             res.StatusCode = 409;
@@ -1876,6 +1880,53 @@ setInterval(refreshAll, 10000);  // media list (rarely changes)
     }
 
     /// <summary>
+    /// Runs the operator's start/stop command for an item once no media is changing. The operator ignores the
+    /// command while anything is changing, e.g. a web page that is still loading and fading in, which can take
+    /// several seconds. Sending the command straight away would lose it (#534).
+    /// </summary>
+    /// <param name="id">The item.</param>
+    /// <param name="start">True to start the item, false to stop it. The command toggles the item, so it isn't
+    /// sent if the item is already in the wanted state by the time media has settled.</param>
+    /// <returns>False if media was still changing when the time ran out, so the command wasn't sent.</returns>
+    private async Task<bool> RunMediaCommandWhenSettled(Guid id, bool start)
+    {
+        var end = DateTime.UtcNow + SettleTimeout;
+        while (true)
+        {
+            // check and send in the same UI call, so nothing can start changing in between
+            var (settled, command) = await OnUi(() =>
+            {
+                var items = _operatorViewModel.MediaItems;
+                if (items.Any(m => m.IsMediaChanging))
+                {
+                    return (false, (Task?)null);
+                }
+
+                var isActive = items.Any(m => m.Id == id && m.IsMediaActive);
+                return (true, isActive == start ? null : _operatorViewModel.MediaControlCommand1.ExecuteAsync(id));
+            });
+
+            if (settled)
+            {
+                if (command != null)
+                {
+                    await command;
+                }
+
+                return true;
+            }
+
+            if (DateTime.UtcNow >= end)
+            {
+                Log.Logger.Warning("Remote control: media still changing after {Seconds}s; command not sent", SettleTimeout.TotalSeconds);
+                return false;
+            }
+
+            await Task.Delay(100);
+        }
+    }
+
+    /// <summary>
     /// Stops the items one at a time, waiting for each stop to finish, because the operator's
     /// start/stop command is ignored while media is changing.
     /// </summary>
@@ -1891,7 +1942,11 @@ setInterval(refreshAll, 10000);  // media list (rarely changes)
                 continue;
             }
 
-            await OnUiAsync(() => _operatorViewModel.MediaControlCommand1.ExecuteAsync(stopId));
+            if (!await RunMediaCommandWhenSettled(stopId, start: false))
+            {
+                return false;
+            }
+
             var stopped = await WaitUntil(
                 () => !_operatorViewModel.MediaItems.Any(m => m.IsMediaChanging || (m.Id == stopId && m.IsMediaActive)),
                 TimeSpan.FromSeconds(5));
